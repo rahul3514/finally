@@ -75,3 +75,27 @@ class TestPriceUpdate:
 
         with pytest.raises(AttributeError):
             update.price = 200.00  # Should raise error
+
+    def test_day_change_from_reference(self):
+        """Test daily change is measured against the reference price."""
+        update = PriceUpdate(
+            ticker="AAPL", price=198.00, previous_price=197.50, timestamp=1.0, reference_price=200.00
+        )
+        assert update.day_change == -2.0
+        assert update.day_change_percent == -1.0
+
+    def test_day_change_without_reference(self):
+        """Test daily change is zero when no reference price is known."""
+        update = PriceUpdate(ticker="AAPL", price=198.00, previous_price=197.50, timestamp=1.0)
+        assert update.day_change == 0.0
+        assert update.day_change_percent == 0.0
+
+    def test_to_dict_includes_day_change(self):
+        """Test serialization includes the daily change fields."""
+        update = PriceUpdate(
+            ticker="AAPL", price=202.00, previous_price=201.00, timestamp=1.0, reference_price=200.00
+        )
+        result = update.to_dict()
+        assert result["reference_price"] == 200.00
+        assert result["day_change"] == 2.0
+        assert result["day_change_percent"] == 1.0

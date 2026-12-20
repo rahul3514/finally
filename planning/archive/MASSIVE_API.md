@@ -97,7 +97,8 @@ for snap in snapshots:
 - `last_trade.price` — current price for trading and display
 - `day.previous_close` — for calculating day change
 - `day.change_percent` — day change percentage
-- `last_trade.timestamp` — when the price was recorded
+- `last_trade.sip_timestamp` — when the price was recorded (Unix **nanoseconds**; the Python model has no `last_trade.timestamp`)
+- `prev_day.close` — previous close, used as the daily-change baseline
 
 ### 2. Single Ticker Snapshot
 
@@ -228,8 +229,8 @@ async def poll_massive(api_key: str, get_tickers, price_cache, interval: float =
                 price_cache.update(
                     ticker=snap.ticker,
                     price=snap.last_trade.price,
-                    previous_close=snap.day.previous_close,
-                    timestamp=snap.last_trade.timestamp,
+                    timestamp=snap.last_trade.sip_timestamp / 1e9,  # ns -> s
+                    reference_price=snap.prev_day.close if snap.prev_day else None,
                 )
 
         await asyncio.sleep(interval)

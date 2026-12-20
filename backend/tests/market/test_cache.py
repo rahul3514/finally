@@ -101,3 +101,31 @@ class TestPriceCache:
         cache = PriceCache()
         update = cache.update("AAPL", 190.12345)
         assert update.price == 190.12
+
+    def test_reference_price_defaults_to_first_price(self):
+        """Test the first price becomes the daily baseline and is kept."""
+        cache = PriceCache()
+        cache.update("AAPL", 190.00)
+        update = cache.update("AAPL", 192.00)
+        assert update.reference_price == 190.00
+        assert update.day_change == 2.0
+
+    def test_explicit_reference_price(self):
+        """Test an explicit reference price overrides the baseline."""
+        cache = PriceCache()
+        cache.update("AAPL", 190.00)
+        update = cache.update("AAPL", 192.00, reference_price=200.00)
+        assert update.reference_price == 200.00
+        assert cache.update("AAPL", 193.00).reference_price == 200.00
+
+    def test_remove_resets_reference_price(self):
+        """Test a re-added ticker starts a fresh baseline."""
+        cache = PriceCache()
+        cache.update("AAPL", 190.00)
+        cache.remove("AAPL")
+        assert cache.update("AAPL", 195.00).reference_price == 195.00
+
+    def test_zero_timestamp_is_kept(self):
+        """Test that an explicit 0.0 timestamp is not replaced by now."""
+        cache = PriceCache()
+        assert cache.update("AAPL", 190.00, timestamp=0.0).timestamp == 0.0

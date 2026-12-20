@@ -99,12 +99,16 @@ class MassiveDataSource(MarketDataSource):
             for snap in snapshots:
                 try:
                     price = snap.last_trade.price
-                    # Massive timestamps are Unix milliseconds → convert to seconds
-                    timestamp = snap.last_trade.timestamp / 1000.0
+                    # LastTrade.sip_timestamp is Unix nanoseconds → convert to seconds
+                    ts_ns = snap.last_trade.sip_timestamp
+                    timestamp = ts_ns / 1e9 if ts_ns else None
+                    # Previous close is the baseline for daily change
+                    prev_close = snap.prev_day.close if snap.prev_day else None
                     self._cache.update(
                         ticker=snap.ticker,
                         price=price,
                         timestamp=timestamp,
+                        reference_price=prev_close or None,
                     )
                     processed += 1
                 except (AttributeError, TypeError) as e:
