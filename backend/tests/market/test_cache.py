@@ -129,3 +129,18 @@ class TestPriceCache:
         """Test that an explicit 0.0 timestamp is not replaced by now."""
         cache = PriceCache()
         assert cache.update("AAPL", 190.00, timestamp=0.0).timestamp == 0.0
+
+    def test_remove_bumps_version(self):
+        """Test that removing a ticker bumps the version so SSE sends promptly."""
+        cache = PriceCache()
+        cache.update("AAPL", 190.00)
+        v = cache.version
+        cache.remove("AAPL")
+        assert cache.version == v + 1
+
+    def test_remove_nonexistent_keeps_version(self):
+        """Test that removing an unknown ticker does not bump the version."""
+        cache = PriceCache()
+        v = cache.version
+        cache.remove("NOPE")
+        assert cache.version == v

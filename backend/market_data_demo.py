@@ -1,6 +1,6 @@
 """FinAlly Market Data Simulator Demo.
 
-Run with:  uv run market_data_demo.py
+Run with:  uv run --extra dev market_data_demo.py
 
 Displays a live-updating terminal dashboard of simulated stock prices
 using the GBM simulator and Rich library.

@@ -128,11 +128,73 @@ class TestSimulatorDataSource:
         """Test creating source with custom event probability."""
         cache = PriceCache()
         # Very high event probability for testing
-        source = SimulatorDataSource(
-            price_cache=cache, update_interval=0.1, event_probability=1.0
-        )
+        source = SimulatorDataSource(price_cache=cache, update_interval=0.1, event_probability=1.0)
         await source.start(["AAPL"])
 
         # Just verify it starts and stops cleanly
         await asyncio.sleep(0.2)
+        await source.stop()
+
+    async def test_no_cache_writes_after_stop(self):
+        """Test that add_ticker after stop() does not write to the cache."""
+        cache = PriceCache()
+        source = SimulatorDataSource(price_cache=cache, update_interval=0.1)
+        await source.start(["AAPL"])
+        await source.stop()
+
+        await source.add_ticker("PYPL")
+        assert "PYPL" not in cache
+        assert source.get_tickers() == []
+
+    async def test_tickers_are_normalized(self):
+        """Test that tickers are stripped and upper-cased everywhere."""
+        cache = PriceCache()
+        source = SimulatorDataSource(price_cache=cache, update_interval=0.1)
+        await source.start(["aapl", " AAPL ", "msft"])
+        assert source.get_tickers() == ["AAPL", "MSFT"]
+
+        await source.add_ticker(" pypl ")
+        await source.add_ticker("PYPL")
+        assert source.get_tickers() == ["AAPL", "MSFT", "PYPL"]
+        assert "PYPL" in cache
+
+        await source.remove_ticker("msft")
+        assert "MSFT" not in source.get_tickers()
+        assert "MSFT" not in cache
+
+        await source.stop()
+
+    async def test_seed_is_reproducible(self):
+        """Test that a seeded source produces the same prices."""
+        caches = []
+        for _ in range(2):
+            cache = PriceCache()
+            source = SimulatorDataSource(price_cache=cache, update_interval=0.01, seed=5)
+            await source.start(["ZZZZ"])
+            await source.stop()
+            caches.append(cache.get_price("ZZZZ"))
+        assert caches[0] == caches[1]
+
+    async def test_loop_survives_step_exception(self):
+        """Test that an exception in step() is logged and the loop keeps running."""
+        cache = PriceCache()
+        source = SimulatorDataSource(price_cache=cache, update_interval=0.01)
+        await source.start(["AAPL"])
+
+        real_step = source._sim.step
+        calls = {"n": 0}
+
+        def flaky_step():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("boom")
+            return real_step()
+
+        source._sim.step = flaky_step
+        version = cache.version
+        await asyncio.sleep(0.05)
+
+        assert not source._task.done()
+        assert calls["n"] > 1
+        assert cache.version > version  # Later steps still updated the cache
         await source.stop()

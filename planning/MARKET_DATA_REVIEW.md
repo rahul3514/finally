@@ -1,5 +1,7 @@
 # Market Data Backend — Code Review (Round 2)
 
+> **Status: all findings resolved** — see [§6 Resolution](#6-resolution). C1, M1 and M2 were fixed in PR #3; everything else on branch `fix/market-data-review-remaining`.
+
 **Date:** 2026-12-20
 **Scope:** `backend/app/market/` (8 modules), `backend/tests/market/` (6 test modules), `backend/pyproject.toml`
 **Reference docs:** `planning/PLAN.md` §6, `planning/MARKET_DATA_SUMMARY.md`, `planning/archive/*`
@@ -157,3 +159,31 @@ PLAN §10 requires the watchlist to show **daily change %**. `PriceUpdate.change
 5. **m6/m7** Add an SSE heartbeat and tests for the stream generator.
 6. Nits: move `rich` to an extra, delete the deprecated conftest fixture, run `ruff format`, pin Python 3.12.
 7. Update `MARKET_DATA_SUMMARY.md`, which currently says "all issues resolved", 84% coverage, and has no known issues. Change it once the items above are fixed.
+
+---
+
+## 6. Resolution
+
+Every finding above is fixed. **112 tests pass on Python 3.12 with 100% line coverage, no warnings, and clean `ruff check` / `ruff format`.**
+
+| ID | Fix |
+|---|---|
+| C1 | Reads `last_trade.sip_timestamp` (ns → s). Tests build real `TickerSnapshot.from_dict` fixtures. Price falls back to `day.close`, then `prev_day.close`, when there is no last trade (e.g. pre-market). `MASSIVE_API.md` corrected. *(PR #3, fallback added later)* |
+| M1 | `create_stream_router` creates a new `APIRouter` on each call. Regression test added. *(PR #3)* |
+| M2 | `PriceUpdate.reference_price`, `day_change` and `day_change_percent` added and included in the SSE payload. The baseline is `prev_day.close` for Massive and the starting price for the simulator. *(PR #3)* |
+| m1 | `SimulatorDataSource.stop()` clears `_sim`, so nothing writes to the cache afterwards. |
+| m2 | New `normalize_ticker()` helper (exported) is used in `start` / `add_ticker` / `remove_ticker` of both sources. `start` also removes duplicates. |
+| m3 | `PriceCache.remove()` bumps `version` when a ticker was actually removed. |
+| m4 | The poll thread receives a copy of the ticker list, and snapshots for tickers removed mid-poll are discarded. |
+| m5 | `timestamp if timestamp is not None else time.time()`. *(PR #3)* |
+| m6 | `: ping` heartbeat after 15s of silence. An empty `{}` event is sent when the last ticker is removed. `CancelledError` is now re-raised instead of swallowed. The payload contract is documented in `MARKET_DATA_SUMMARY.md`. |
+| m7 | `test_stream.py`: router independence, generator, heartbeat, empty map, and an HTTP endpoint test via `httpx.ASGITransport`. `stream.py` coverage is 100%. |
+| n1 | `rich` moved to the `dev` extra. The demo runs with `uv run --extra dev market_data_demo.py`. |
+| n2 | Deprecated `conftest.py` event-loop fixture removed (0 warnings). |
+| n3 | `ruff format` applied to the whole package and tests. |
+| n4 | `backend/.python-version` pins 3.12, and the venv and lockfile were rebuilt on 3.12.15. |
+| n5 | `TICKER_PARAMS` copied per ticker. `GBMSimulator` / `SimulatorDataSource` take a `seed` and use one `np.random.Generator` for all randomness. New statistical tests check log-return mean and std, pairwise correlation (0.6 / 0.3), shock sizes, and seeded reproducibility. |
+
+Additional changes: `httpx` was added to the dev extra for ASGI endpoint tests, the simulator loop's exception handling is now tested, and a malformed Massive snapshot is skipped without aborting the rest of the poll.
+
+**Remaining limitation:** the Massive client has not been run against the live API, because no `MASSIVE_API_KEY` is available. Its parsing is tested against the library's real model classes.
