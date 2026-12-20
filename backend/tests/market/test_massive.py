@@ -1,9 +1,10 @@
 """Tests for MassiveDataSource (mocked)."""
 
+import asyncio
 from unittest.mock import MagicMock, patch
 
 import pytest
-from massive.rest.models import TickerSnapshot
+from massive.rest.models import SnapshotMarketType, TickerSnapshot
 
 from app.market.cache import PriceCache
 from app.market.massive_client import MassiveDataSource
@@ -228,3 +229,125 @@ class TestMassiveDataSource:
         assert cache.get_price("AAPL") == 190.50
 
         await source.stop()
+
+    async def test_start_normalizes_and_dedupes(self):
+        """Test that start() normalizes ticker case and removes duplicates."""
+        cache = PriceCache()
+        source = MassiveDataSource(api_key="test-key", price_cache=cache, poll_interval=60.0)
+
+        with patch("app.market.massive_client.RESTClient"):
+            with patch.object(source, "_fetch_snapshots", return_value=[]):
+                await source.start(["aapl", " AAPL", "msft"])
+
+        assert source.get_tickers() == ["AAPL", "MSFT"]
+        await source.stop()
+
+    async def test_fetch_receives_ticker_copy(self):
+        """Test that the worker thread gets a copy, not the live ticker list."""
+        cache = PriceCache()
+        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+        source._tickers = ["AAPL"]
+        source._client = MagicMock()
+
+        with patch.object(source, "_fetch_snapshots", return_value=[]) as mock_fetch:
+            await source._poll_once()
+
+        (passed,) = mock_fetch.call_args.args
+        assert passed == ["AAPL"]
+        assert passed is not source._tickers
+
+    async def test_ticker_removed_during_poll_not_readded(self):
+        """Test that a snapshot for a ticker removed mid-poll is discarded."""
+        cache = PriceCache()
+        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+        source._tickers = ["AAPL", "GOOGL"]
+        source._client = MagicMock()
+
+        def fetch_while_removing(tickers):
+            # Simulate remove_ticker("GOOGL") running while the request is in flight
+            source._tickers = ["AAPL"]
+            return [
+                _make_snapshot("AAPL", 190.50, 1707580800000000000),
+                _make_snapshot("GOOGL", 175.25, 1707580800000000000),
+            ]
+
+        with patch.object(source, "_fetch_snapshots", side_effect=fetch_while_removing):
+            await source._poll_once()
+
+        assert cache.get_price("AAPL") == 190.50
+        assert "GOOGL" not in cache
+
+    async def test_falls_back_to_day_close(self):
+        """Test that a snapshot with no last trade uses today's close."""
+        cache = PriceCache()
+        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+        source._tickers = ["AAPL"]
+        source._client = MagicMock()
+
+        snap = TickerSnapshot.from_dict(
+            {
+                "ticker": "AAPL",
+                "day": {"c": 191.00},
+                "prevDay": {"c": 190.00},
+                "updated": 1707580800000000000,
+            }
+        )
+        with patch.object(source, "_fetch_snapshots", return_value=[snap]):
+            await source._poll_once()
+
+        update = cache.get("AAPL")
+        assert update.price == 191.00
+        assert update.reference_price == 190.00
+        assert update.timestamp == 1707580800.0
+
+    async def test_falls_back_to_prev_close(self):
+        """Test that pre-market snapshots (only a previous close) still give a price."""
+        cache = PriceCache()
+        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+        source._tickers = ["AAPL"]
+        source._client = MagicMock()
+
+        snap = TickerSnapshot.from_dict({"ticker": "AAPL", "prevDay": {"c": 190.00}})
+        with patch.object(source, "_fetch_snapshots", return_value=[snap]):
+            await source._poll_once()
+
+        update = cache.get("AAPL")
+        assert update.price == 190.00
+        assert update.day_change == 0.0
+
+    async def test_poll_loop_polls_repeatedly(self):
+        """Test that the background loop keeps polling on its interval."""
+        cache = PriceCache()
+        source = MassiveDataSource(api_key="test-key", price_cache=cache, poll_interval=0.01)
+
+        with patch("app.market.massive_client.RESTClient"):
+            with patch.object(source, "_fetch_snapshots", return_value=[]) as mock_fetch:
+                await source.start(["AAPL"])
+                await asyncio.sleep(0.05)
+                await source.stop()
+
+        assert mock_fetch.call_count >= 3
+
+    async def test_fetch_snapshots_calls_client(self):
+        """Test that _fetch_snapshots requests stock snapshots for the given tickers."""
+        source = MassiveDataSource(api_key="test-key", price_cache=PriceCache())
+        source._client = MagicMock()
+        source._fetch_snapshots(["AAPL", "MSFT"])
+        source._client.get_snapshot_all.assert_called_once_with(
+            market_type=SnapshotMarketType.STOCKS, tickers=["AAPL", "MSFT"]
+        )
+
+    async def test_malformed_snapshot_does_not_abort_poll(self):
+        """Test that an unexpected snapshot shape is skipped, not fatal to the poll."""
+        cache = PriceCache()
+        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+        source._tickers = ["AAPL", "BAD"]
+        source._client = MagicMock()
+
+        bad = MagicMock(ticker="BAD", last_trade="not-a-trade")  # .price -> AttributeError
+        good = _make_snapshot("AAPL", 190.50, 1707580800000000000)
+        with patch.object(source, "_fetch_snapshots", return_value=[bad, good]):
+            await source._poll_once()
+
+        assert cache.get_price("AAPL") == 190.50
+        assert "BAD" not in cache

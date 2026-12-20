@@ -10,7 +10,8 @@ class MarketDataSource(ABC):
 
     Implementations push price updates into a shared PriceCache on their own
     schedule. Downstream code never calls the data source directly for prices —
-    it reads from the cache.
+    it reads from the cache. All methods accept tickers in any case/whitespace
+    and normalize them with normalize_ticker().
 
     Lifecycle:
         source = create_market_data_source(cache)

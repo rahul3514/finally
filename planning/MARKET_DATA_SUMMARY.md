@@ -1,10 +1,10 @@
 # Market Data Backend — Summary
 
-**Status:** Complete, tested, reviewed, all issues resolved.
+**Status:** Complete and ready for downstream use. Two review rounds done; every finding from round 2 (`planning/MARKET_DATA_REVIEW.md`) is fixed. 112 tests, 100% coverage.
 
 ## What Was Built
 
-A complete market data subsystem in `backend/app/market/` (8 modules, ~500 lines) providing live price simulation and real market data via a unified interface.
+A complete market data subsystem in `backend/app/market/` (8 modules, ~600 lines) providing live price simulation and real market data via a unified interface.
 
 ### Architecture
 
@@ -42,24 +42,46 @@ MarketDataSource (ABC)
 - **Random shock events** — ~0.1% chance per tick per ticker of a 2-5% move for visual drama
 - **SSE over WebSockets** — simpler, one-way push, universal browser support
 
+## SSE Contract (for the frontend)
+
+`GET /api/stream/prices` (`text/event-stream`):
+
+- First message: `retry: 1000` (the browser reconnects 1s after a drop).
+- Each `data:` event is a JSON map of **all** tracked tickers, sent whenever the cache changes (checked every 500ms):
+  ```json
+  {"AAPL": {"ticker": "AAPL", "price": 190.07, "previous_price": 190.05,
+            "timestamp": 1797732637.11, "change": 0.02, "change_percent": 0.0105,
+            "direction": "up", "reference_price": 190.0,
+            "day_change": 0.07, "day_change_percent": 0.0368}, ...}
+  ```
+  - `change` / `change_percent` / `direction`: tick-to-tick, used for the green/red price flash.
+  - `day_change` / `day_change_percent`: change vs `reference_price` (previous close for Massive, the starting price for the simulator), used for the watchlist's daily change %.
+  - Each event replaces the previous one. A ticker missing from the map has been removed, and `{}` means nothing is tracked.
+- `: ping` comment lines are sent after 15s with no data, to keep proxies from closing the connection. `EventSource` ignores them.
+
+Tickers are always upper-case. Every source method normalizes input with `normalize_ticker()`.
+
 ## Test Suite
 
-**73 tests, all passing.** 6 test modules in `backend/tests/market/`.
+**112 tests, all passing; 100% line coverage.** 7 test modules in `backend/tests/market/`.
 
-| Module | Tests | Coverage |
-|--------|-------|----------|
-| test_models.py | 11 | models.py: 100% |
-| test_cache.py | 13 | cache.py: 100% |
-| test_simulator.py | 17 | simulator.py: 98% |
-| test_simulator_source.py | 10 | (integration tests) |
-| test_factory.py | 7 | factory.py: 100% |
-| test_massive.py | 13 | massive_client.py: 56% (expected — API methods mocked) |
+| Module | Tests | Covers |
+|--------|-------|--------|
+| test_models.py | 14 | `PriceUpdate`, including daily change fields |
+| test_cache.py | 19 | `PriceCache`, reference price, version bumps on remove |
+| test_simulator.py | 27 | GBM math (log-return mean/std checked statistically), correlations, seeded reproducibility, shock events |
+| test_simulator_source.py | 14 | Simulator lifecycle, normalization, no writes after stop, loop resilience |
+| test_factory.py | 7 | Source selection by `MASSIVE_API_KEY` |
+| test_massive.py | 23 | Parsing real `TickerSnapshot` objects (not mocks), price fallbacks, mid-poll removal race, poll loop |
+| test_stream.py | 8 | Router independence, SSE generator, heartbeat, empty-map on removal, HTTP endpoint |
 
-Overall coverage: 84%.
+Not covered: live calls to the real Massive API (no API key in CI).
 
 ## Code Review & Fixes Applied
 
-A comprehensive code review identified 7 issues. All were resolved:
+**Round 2** (`planning/MARKET_DATA_REVIEW.md`) found 1 critical, 2 major, 7 minor and 5 hygiene items, all fixed. The most important: the Massive client read a non-existent `last_trade.timestamp` field, so real-data mode cached no prices.
+
+**Round 1** (`planning/archive/MARKET_DATA_REVIEW.md`) found 7 issues, all resolved:
 
 1. **pyproject.toml build config** — added `[tool.hatch.build.targets.wheel] packages = ["app"]`
 2. **Lazy imports removed** — `massive` is a core dependency; imports moved to top level
@@ -75,7 +97,7 @@ A Rich terminal demo is available at `backend/market_data_demo.py`:
 
 ```bash
 cd backend
-uv run market_data_demo.py
+uv run --extra dev market_data_demo.py
 ```
 
 Displays a live-updating dashboard with all 10 tickers, sparklines, color-coded direction arrows, and an event log for notable price moves. Runs 60 seconds or until Ctrl+C.

@@ -7,12 +7,16 @@ cd backend
 uv sync --extra dev   # Install all dependencies including test/lint tools
 ```
 
+Python is pinned to 3.12 via `.python-version` (matches the Docker image). `uv` downloads it if needed.
+
 ## Market Data API
 
 The market data subsystem lives in `app/market/`. Use these imports:
 
 ```python
-from app.market import PriceCache, PriceUpdate, MarketDataSource, create_market_data_source
+from app.market import (
+    PriceCache, PriceUpdate, MarketDataSource, create_market_data_source, normalize_ticker,
+)
 ```
 
 ### Core Types
@@ -26,9 +30,12 @@ from app.market import PriceCache, PriceUpdate, MarketDataSource, create_market_
   - `get_price(ticker) -> float | None`
   - `get_all() -> dict[str, PriceUpdate]`
   - `remove(ticker)`
-  - `version` property — monotonic counter, increments on every update (for SSE change detection)
+  - `version` property — monotonic counter, increments on every update and removal (for SSE change detection)
 
-- **`MarketDataSource`** — Abstract interface implemented by `SimulatorDataSource` and `MassiveDataSource`. Lifecycle: `start(tickers)` -> `add_ticker()` / `remove_ticker()` -> `stop()`.
+- **`MarketDataSource`** — Abstract interface implemented by `SimulatorDataSource` and `MassiveDataSource`. Lifecycle: `start(tickers)` -> `add_ticker()` / `remove_ticker()` -> `stop()`. All methods normalize tickers (strip + upper-case), and a stopped source never writes to the cache again.
+  - `SimulatorDataSource(cache, seed=42)` gives reproducible prices for tests.
+
+- **`normalize_ticker(t)`** — canonical ticker form. Use it in API routes before storing tickers in the database so they match the cache keys.
 
 - **`create_market_data_source(cache)`** — Factory. Returns `MassiveDataSource` if `MASSIVE_API_KEY` is set, otherwise `SimulatorDataSource`.
 
@@ -41,7 +48,7 @@ router = create_stream_router(price_cache)  # Returns FastAPI APIRouter
 # Endpoint: GET /api/stream/prices (text/event-stream)
 ```
 
-Each `data:` event is a JSON map of **all** tickers: `{"AAPL": {<PriceUpdate.to_dict()>}, ...}`. Call `create_stream_router` once per app; each call returns a new router.
+Each `data:` event is a JSON map of **all** tickers: `{"AAPL": {<PriceUpdate.to_dict()>}, ...}`, sent when the cache changes; `{}` means nothing is tracked. A `: ping` comment is sent after 15s of silence. Call `create_stream_router` once per app; each call returns a new router. Full contract: `planning/MARKET_DATA_SUMMARY.md`.
 
 ### Seed Data
 
@@ -58,5 +65,5 @@ uv run --extra dev ruff check app/ tests/ # Lint
 ## Demo
 
 ```bash
-uv run market_data_demo.py   # Live terminal dashboard with simulated prices
+uv run --extra dev market_data_demo.py   # Live terminal dashboard with simulated prices
 ```
