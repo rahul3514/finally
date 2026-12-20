@@ -14,6 +14,8 @@ class PriceUpdate:
     price: float
     previous_price: float
     timestamp: float = field(default_factory=time.time)  # Unix seconds
+    # Baseline for daily change: previous close (Massive) or first price seen (simulator)
+    reference_price: float | None = None
 
     @property
     def change(self) -> float:
@@ -26,6 +28,20 @@ class PriceUpdate:
         if self.previous_price == 0:
             return 0.0
         return round((self.price - self.previous_price) / self.previous_price * 100, 4)
+
+    @property
+    def day_change(self) -> float:
+        """Absolute change from the daily reference price (0.0 if unknown)."""
+        if self.reference_price is None:
+            return 0.0
+        return round(self.price - self.reference_price, 4)
+
+    @property
+    def day_change_percent(self) -> float:
+        """Percentage change from the daily reference price (0.0 if unknown)."""
+        if not self.reference_price:
+            return 0.0
+        return round((self.price - self.reference_price) / self.reference_price * 100, 4)
 
     @property
     def direction(self) -> str:
@@ -46,4 +62,7 @@ class PriceUpdate:
             "change": self.change,
             "change_percent": self.change_percent,
             "direction": self.direction,
+            "reference_price": self.reference_price,
+            "day_change": self.day_change,
+            "day_change_percent": self.day_change_percent,
         }
